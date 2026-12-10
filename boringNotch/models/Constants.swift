@@ -465,6 +465,7 @@ extension Defaults.Keys {
     static let gestureSensitivity = Key<CGFloat>("gestureSensitivity", default: 200.0)
 
     // MARK: Media playback
+    static let showClosedNotchAlbumArt = Key<Bool>("showClosedNotchAlbumArt", default: false)
     static let coloredSpectrogram = Key<Bool>("coloredSpectrogram", default: true)
     static let realtimeAudioWaveform = Key<Bool>("realtimeAudioWaveform", default: false)
     static let enableSneakPeek = Key<Bool>("enableSneakPeek", default: false)

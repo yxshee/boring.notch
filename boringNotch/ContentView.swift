@@ -38,6 +38,7 @@ struct ContentView: View {
     @Namespace var albumArtNamespace
 
     @Default(.showNotHumanFace) var showNotHumanFace
+    @Default(.showClosedNotchAlbumArt) var showClosedNotchAlbumArt
 
     // Use standardized animations from StandardAnimations enum
     private let animationSpring = StandardAnimations.interactive
@@ -205,12 +206,16 @@ struct ContentView: View {
             case .notification:
                 chinWidth += (2 * max(0, vm.effectiveClosedNotchHeight - 12) + 20)
             case .music:
-                chinWidth += (2 * max(0, displayClosedNotchHeight - 12) + 20 + 2 * liveActivityEdgeMargin + 2)
-                // The inline song-change peek widens the pill itself, so the
-                // chin has to grow with it — otherwise the hover region is
-                // narrower than what's on screen.
-                if showingInlineMusicPeek {
-                    chinWidth += 2 * inlineMusicPeekLabelWidth
+                if !showClosedNotchAlbumArt && !showingInlineMusicPeek {
+                    chinWidth += (max(0, displayClosedNotchHeight - 12) + liveActivityEdgeMargin + 8)
+                } else {
+                    chinWidth += (2 * max(0, displayClosedNotchHeight - 12) + 20 + 2 * liveActivityEdgeMargin + 2)
+                    // The inline song-change peek widens the pill itself, so the
+                    // chin has to grow with it — otherwise the hover region is
+                    // narrower than what's on screen.
+                    if showingInlineMusicPeek {
+                        chinWidth += 2 * inlineMusicPeekLabelWidth
+                    }
                 }
             }
         } else if !coordinator.expandingView.show && vm.notchState == .closed
@@ -245,6 +250,37 @@ struct ContentView: View {
     private var isNotchHeightZero: Bool { vm.effectiveClosedNotchHeight == 0 }
 
     private var displayClosedNotchHeight: CGFloat { isNotchHeightZero ? 10 : vm.effectiveClosedNotchHeight }
+
+    private var closedMusicVisualizerWidth: CGFloat {
+        max(0, displayClosedNotchHeight - 12 + gestureProgress / 2)
+    }
+
+    /// True when closed-notch music live activity hides the left album art so
+    /// only the right-side wave visualizer extends past the physical notch.
+    private var isRightOnlyClosedMusic: Bool {
+        guard !showClosedNotchAlbumArt else { return false }
+        guard !showingInlineMusicPeek else { return false }
+        guard vm.notchState == .closed, !vm.hideOnClosed else { return false }
+        guard !coordinator.helloAnimationRunning else { return false }
+        guard !(shouldDisplayNowPlayingFallbackNotice && musicManager.nowPlayingNotice != nil) else { return false }
+        guard !(coordinator.expandingView.type == .battery
+            && coordinator.expandingView.show
+            && Defaults[.showPowerStatusNotifications]) else { return false }
+        let showingInlineOSD = coordinator.shouldShowSneakPeek(on: vm.screenUUID)
+            && Defaults[.inlineOSD]
+            && coordinator.sneakPeekState(for: vm.screenUUID).type != .music
+            && coordinator.sneakPeekState(for: vm.screenUUID).type != .battery
+        guard !showingInlineOSD else { return false }
+        guard case .music = selectedActivity else { return false }
+        return true
+    }
+
+    /// Shifts the right-only music pill so its left edge stays flush with the
+    /// idle physical notch while the visualizer extends to the right.
+    private var closedNotchHorizontalOffset: CGFloat {
+        guard isRightOnlyClosedMusic else { return 0 }
+        return (liveActivityEdgeMargin + closedMusicVisualizerWidth + 8) / 2
+    }
 
     var body: some View {
         @Bindable var dropInteraction = vm.dropInteraction
@@ -369,6 +405,11 @@ struct ContentView: View {
                         .frame(width: computedChinWidth, height: vm.chinHeight)
                 }
             }
+            .offset(x: closedNotchHorizontalOffset)
+            .animation(vm.notchState == .open ? StandardAnimations.open : StandardAnimations.close, value: vm.notchState)
+            .animation(.smooth(duration: 0.3), value: closedNotchContent)
+            .animation(.smooth(duration: 0.3), value: showClosedNotchAlbumArt)
+            .animation(.smooth, value: gestureProgress)
         }
         .padding(.bottom, 8)
         .frame(maxWidth: windowSize.width, maxHeight: windowSize.height, alignment: .top)
@@ -673,6 +714,9 @@ struct ContentView: View {
     /// hardware is, and keeps liveActivityEdgeMargin in play so content
     /// clears the bezel — the inline path had dropped it entirely.
     private var musicActivityCenterWidth: CGFloat {
+        if !showClosedNotchAlbumArt && !showingInlineMusicPeek {
+            return max(0, vm.closedNotchSize.width - 12 + liveActivityEdgeMargin)
+        }
         let margin = vm.closedNotchSize.width - 4 + (2 * liveActivityEdgeMargin)
         guard showingInlineMusicPeek else { return margin }
         return margin + (2 * inlineMusicPeekLabelWidth)
@@ -684,38 +728,48 @@ struct ContentView: View {
     @ViewBuilder
     func MusicLiveActivity() -> some View {
         HStack(spacing: 0) {
-            // Closed-mode album art: scale padding and corner radius according to cornerRadiusScaleFactor
-            let baseArtSize = displayClosedNotchHeight - 12
-            let scaledArtSize: CGFloat = {
-                if let scale = cornerRadiusScaleFactor {
-                    return displayClosedNotchHeight - 12 * scale
-                }
-                return baseArtSize
-            }()
-            // The art's top/bottom gap to the pill; the leading offset below
-            // trims the row's edge slack down to this same inset.
-            let artVerticalInset = (displayClosedNotchHeight - scaledArtSize) / 2
+            if showClosedNotchAlbumArt || showingInlineMusicPeek {
+                // Closed-mode album art: scale padding and corner radius according to cornerRadiusScaleFactor
+                let baseArtSize = displayClosedNotchHeight - 12
+                let scaledArtSize: CGFloat = {
+                    if let scale = cornerRadiusScaleFactor {
+                        return displayClosedNotchHeight - 12 * scale
+                    }
+                    return baseArtSize
+                }()
+                // The art's top/bottom gap to the pill; the leading offset below
+                // trims the row's edge slack down to this same inset.
+                let artVerticalInset = (displayClosedNotchHeight - scaledArtSize) / 2
 
-            let closedCornerRadius: CGFloat = {
-                let base = MusicPlayerImageSizes.cornerRadiusInset.closed
-                if let scale = cornerRadiusScaleFactor {
-                    return max(0, base * scale)
-                }
-                return base
-            }()
+                let closedCornerRadius: CGFloat = {
+                    let base = MusicPlayerImageSizes.cornerRadiusInset.closed
+                    if let scale = cornerRadiusScaleFactor {
+                        return max(0, base * scale)
+                    }
+                    return base
+                }()
 
-            Image(nsImage: musicManager.albumArt)
-                .resizable().scaledToFit()
-                .clipShape(
-                    RoundedRectangle(
-                        cornerRadius: closedCornerRadius)
-                )
-                .matchedGeometryEffect(id: "albumArt", in: albumArtNamespace)
-                .frame(
-                    width: scaledArtSize,
-                    height: scaledArtSize
-                )
-                .offset(x: artVerticalInset - liveActivityEdgeMargin)
+                if showClosedNotchAlbumArt {
+                    Image(nsImage: musicManager.albumArt)
+                        .resizable().scaledToFit()
+                        .clipShape(
+                            RoundedRectangle(
+                                cornerRadius: closedCornerRadius)
+                        )
+                        .matchedGeometryEffect(id: "albumArt", in: albumArtNamespace)
+                        .frame(
+                            width: scaledArtSize,
+                            height: scaledArtSize
+                        )
+                        .offset(x: artVerticalInset - liveActivityEdgeMargin)
+                } else {
+                    Color.clear
+                        .frame(
+                            width: scaledArtSize,
+                            height: scaledArtSize
+                        )
+                }
+            }
 
             Rectangle()
                 .fill(.black)
@@ -771,11 +825,7 @@ struct ContentView: View {
                 .frame(width: 18, height: 12)
             }
             .frame(
-                width: max(
-                    0,
-                    displayClosedNotchHeight - 12
-                        + gestureProgress / 2
-                ),
+                width: closedMusicVisualizerWidth,
                 height: max(
                     0,
                     displayClosedNotchHeight - 12
